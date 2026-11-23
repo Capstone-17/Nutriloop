@@ -684,16 +684,129 @@ def _handle_remove_ingredient(user_id: str, message: str) -> Tuple[str, Dict[str
     return reply, plan
 
 
+def _is_sweets_intent(msg_low: str) -> bool:
+    sweet_words = [
+        "sweet", "sweets", "sugar", "sugars", "dessert", "desserts", "mithai", "mithais",
+        "candy", "candies", "chocolate", "chocolates", "ice cream", "icecream",
+        "jalebi", "gulab jamun", "halwa", "ladoo", "laddu", "soan papdi", "barfi",
+        "rasgulla", "rasmalai", "kheer", "payasam", "pastry", "pastries", "cake", "cakes",
+        "cookie", "cookies", "biscuit", "biscuits", "pudding", "sweet tooth", "something sweet",
+        "craving sweet", "sugar craving", "jaggery", "gur", "honey", "cheeni", "shakkar"
+    ]
+    return any(re.search(r"\b" + re.escape(w) + r"\b", msg_low) for w in sweet_words)
+
+
+def _handle_sweets_guidance(
+    user_id: str,
+    msg_low: str,
+    is_diabetic: bool,
+    is_ckd: bool,
+    is_htn: bool,
+) -> str:
+    sweet_name = "sweets and refined sugars"
+    for s in ["soan papdi", "gulab jamun", "jalebi", "halwa", "ladoo", "laddu", "barfi", "rasgulla", "ice cream", "chocolate", "cake", "pastry", "biscuit", "jaggery", "honey"]:
+        if s in msg_low:
+            sweet_name = s.capitalize()
+            break
+
+    # Clinical rationale
+    reasons = []
+    if is_diabetic:
+        reasons.append(
+            "• **Severe Blood Sugar Volatility**: Commercial sweets and refined sugars cause immediate, steep glucose spikes "
+            "followed by reactive hypoglycemia. Over time, these spikes accelerate microvascular damage to retinal and kidney capillaries."
+        )
+    else:
+        reasons.append(
+            "• **Rapid Glycemic Load**: Concentrated simple carbohydrates cause sharp blood sugar and insulin surges."
+        )
+
+    if is_htn or is_ckd:
+        reasons.append(
+            "• **Hidden Sodium & Chemical Preservatives**: Commercial packaged sweets and bakery items (including Soan Papdi, cookies, cakes) "
+            "frequently contain 800–3200mg of sodium per package from baking soda, salt balancers, and preservatives, "
+            "directly triggering fluid retention, arterial pressure surges, and vascular strain."
+        )
+
+    if is_ckd:
+        reasons.append(
+            "• **Kidney & Mineral Clearance Stress**: Milk-based mithais (khoya, mawa, paneer sweets) and nut-heavy halwas are very dense in "
+            "**phosphorus and potassium**. Compromised nephrons cannot efficiently excrete these minerals, placing heavy metabolic clearance strain on your renal filters."
+        )
+
+    reasons_text = "\n".join(reasons)
+
+    jaggery_note = ""
+    if any(k in msg_low for k in ["jaggery", "gur", "honey"]):
+        jaggery_note = (
+            "\n💡 *Note on Jaggery & Honey*: While often considered natural alternatives, both jaggery (gur) and honey consist of 70–80% sucrose/fructose "
+            "and produce almost the same rapid glycemic spike as white table sugar. They must be strictly controlled in diabetic and kidney care.\n"
+        )
+
+    return (
+        f"**Clinical Guidance on {sweet_name} & Sugar**: 🍯🍬\n\n"
+        f"I completely understand asking about sweets—food is deeply connected to joy, comfort, and celebrations! "
+        f"However, based on your health profile, **commercial sweets and refined desserts are NOT recommended for regular or daily consumption.** Here is the medical reason why:\n\n"
+        f"{reasons_text}\n"
+        f"{jaggery_note}\n"
+        "### 🌟 How You Can Satisfy Sweet Cravings Safely:\n"
+        "1. **The Sunday Smart Craving Protocol**: Sustainable health is about balance, not permanent deprivation! "
+        "Nutriloop features a built-in Sunday Smart Craving protocol: if your blood glucose and potassium markers are stable, you can enjoy a "
+        "**small, portion-controlled treat on Day 7 (Sunday) Evening Snack**. Our engine automatically lightens earlier meals on Sunday so your weekly targets remain 100% protected!\n\n"
+        "2. **Immediate Delicious, Clinically Safe Swaps**:\n"
+        "   • *Warm Cinnamon Baked Apple*: Sliced apples lightly baked with Ceylon cinnamon. The soluble pectin fiber blunts sugar absorption while cinnamon mimics sweetness.\n"
+        "   • *85% Dark Chocolate (1 square / 10g)*: Satisfies sweet cravings with rich antioxidant flavonols, negligible sugar, and zero excess sodium.\n"
+        "   • *Spiced Chia Seed Pudding*: Unsweetened almond milk chilled with crushed green cardamom and a dash of vanilla.\n"
+        "   • *Fresh Papaya or Guava Slices*: Low glycemic index, fiber-rich, and gentle on the kidneys.\n\n"
+        "Would you like me to budget a portion-controlled treat into Sunday's meal plan for you? ✨"
+    )
+
+
+def _is_salty_snack_intent(msg_low: str) -> bool:
+    snack_words = [
+        "chips", "crisps", "papad", "papads", "pickle", "pickles", "achar", "achari",
+        "samosa", "samosas", "pakora", "pakoras", "bhajiya", "namkeen", "namkeens",
+        "bhujia", "sev", "farsan", "chivda", "mixture", "french fries", "fries"
+    ]
+    return any(re.search(r"\b" + re.escape(w) + r"\b", msg_low) for w in snack_words)
+
+
+def _handle_salty_snack_guidance(
+    msg_low: str,
+    is_htn: bool,
+    is_ckd: bool,
+) -> str:
+    snack_name = "salty and deep-fried snacks"
+    for s in ["chips", "papad", "pickle", "achar", "samosa", "pakora", "namkeen", "bhujia", "sev", "fries"]:
+        if s in msg_low:
+            snack_name = s.capitalize()
+            break
+
+    return (
+        f"**Clinical Guidance on {snack_name} & Sodium Control**: 🛑🧂\n\n"
+        f"Deep-fried savory snacks and traditional accompaniments (like {snack_name.lower()}) pose a significant risk for cardiovascular and kidney health:\n\n"
+        "• **Extreme Sodium Overload**: Just 1–2 papads or a single spoonful of pickle can contain 400–900 mg of sodium—consuming over half your entire daily limit (≤ 1500 mg/day) in a few bites! "
+        "Excess sodium draws water into your bloodstream, causing immediate arterial blood pressure spikes and fluid retention (edema).\n"
+        "• **Vascular & Glomerular Damage**: Commercial namkeens, chips, and samosas are deep-fried in reused vegetable oils, generating oxidized trans fats and advanced glycation end-products (AGEs) "
+        "that inflame the delicate filtering capillaries of your kidneys.\n\n"
+        "### 🥗 Delicious, Crunchy, Kidney- and Heart-Safe Swaps:\n"
+        "• *Dry-Roasted Makhana (Foxnuts)*: Roasted with a drop of olive oil, cracked black pepper, and roasted cumin—super crunchy, zero excess sodium.\n"
+        "• *Roasted Unsalted Chana (Chickpeas)*: Crisp, savory, high-protein, and packed with blood-sugar-stabilizing fiber.\n"
+        "• *Fresh Cucumber & Carrot Batons*: Sprinkled with freshly squeezed lemon juice and roasted jeera powder for zesty crunch.\n\n"
+        "Would you like me to include roasted makhana or spiced chana in your afternoon snack schedule?"
+    )
+
+
 def _detect_food_inquiry(msg_low: str) -> Optional[str]:
-    m = re.search(r"how is\s+([a-zA-Z\s]+?)\s+(?:good|healthy|beneficial|helpful)", msg_low)
+    m = re.search(r"how (?:is|are)\s+([a-zA-Z\s]+?)\s+(?:good|healthy|beneficial|helpful)", msg_low)
     if m: return re.sub(r"^(the|a|an)\s+", "", m.group(1).strip())
     m = re.search(r"why (?:is|are)\s+([a-zA-Z\s]+?)\s+(?:good|healthy|beneficial|recommended)", msg_low)
     if m: return re.sub(r"^(the|a|an)\s+", "", m.group(1).strip())
     m = re.search(r"(?:benefits|benefit|nutrition|nutritional value) of\s+([a-zA-Z\s]+)", msg_low)
     if m: return re.sub(r"^(the|a|an)\s+", "", m.group(1).strip())
-    m = re.search(r"is\s+([a-zA-Z\s]+?)\s+(?:good|healthy|safe|ok|fine)\s*(?:for me|for my health|\?|$)", msg_low)
+    m = re.search(r"(?:is|are)\s+([a-zA-Z\s]+?)\s+(?:good|healthy|safe|ok|fine|bad|allowed|recommended)\s*(?:for me|for my health|\?|$)", msg_low)
     if m: return re.sub(r"^(the|a|an)\s+", "", m.group(1).strip())
-    m = re.search(r"can i (?:eat|have|consume)\s+([a-zA-Z\s]+)", msg_low)
+    m = re.search(r"can i (?:eat|have|consume|take|drink|try)\s+([a-zA-Z\s]+)", msg_low)
     if m: return re.sub(r"^(the|a|an)\s+", "", m.group(1).strip())
     return None
 
@@ -708,6 +821,12 @@ def _handle_food_benefits(
 ) -> str:
     f_low = food.lower().strip()
     pot = labs.get("serum_potassium_meq_l")
+
+    # If queried category is sweet or salty snack, route directly to clinical guidance
+    if _is_sweets_intent(f_low):
+        return _handle_sweets_guidance("User", f_low, is_diabetic, is_ckd, is_htn)
+    if _is_salty_snack_intent(f_low):
+        return _handle_salty_snack_guidance(f_low, is_htn, is_ckd)
 
     if "starfruit" in f_low or "carambola" in f_low:
         if is_ckd:
@@ -810,31 +929,81 @@ def _handle_food_benefits(
         if not matches.empty:
             r = matches.iloc[0]
             fname = r.get("food_name", food)
-            cals = r.get("energy_kcal", "-")
-            carbs = r.get("carbohydrate_g", "-")
-            pro = r.get("protein_g", "-")
-            sod = r.get("sodium_mg", "-")
-            pot_kb = r.get("potassium_mg", "-")
-            fib = r.get("dietary_fibre_g", "-")
+            fname_low = fname.lower()
 
-            renal_status = "safe in moderation"
-            if is_ckd:
-                try:
-                    if float(pot_kb) > 300:
-                        renal_status = "moderate potassium — enjoy in controlled portions or leached"
-                    else:
-                        renal_status = "kidney-friendly with low-to-moderate potassium"
-                except (ValueError, TypeError):
-                    renal_status = "suitable with portion control"
+            # Guard against sweet, confectionery, or high-sodium processed items in KB
+            if any(w in fname_low for w in ["sweet", "mithai", "halwa", "sugar", "cake", "candy", "chocolate", "jalebi", "jamun", "biscuit", "cookie", "papdi", "dessert", "syrup", "ice cream"]):
+                return _handle_sweets_guidance("User", fname_low, is_diabetic, is_ckd, is_htn)
+            if any(w in fname_low for w in ["papad", "pickle", "chips", "namkeen", "bhujia", "deep fry", "fried", "samosa", "pakora"]):
+                return _handle_salty_snack_guidance(fname_low, is_htn, is_ckd)
+
+            cals_raw = r.get("energy_kcal", "-")
+            carbs_raw = r.get("carbohydrate_g", "-")
+            pro_raw = r.get("protein_g", "-")
+            sod_raw = r.get("sodium_mg", "-")
+            pot_raw = r.get("potassium_mg", "-")
+            fib_raw = r.get("dietary_fibre_g", "-")
+
+            # Parse sodium clinically
+            sod_val = None
+            try: sod_val = float(sod_raw)
+            except Exception: pass
+
+            is_high_sodium = False
+            if sod_val is not None:
+                if sod_val >= 600:
+                    is_high_sodium = True
+                    sod_assessment = f"⚠️ **High Sodium Warning**: Contains {sod_val:.0f}mg sodium per 100g (over 40% of daily ≤ 1500mg limit!). Not recommended on a regular meal plan."
+                elif sod_val >= 250:
+                    sod_assessment = f"Moderate sodium ({sod_val:.0f}mg per 100g) — strict portion control recommended."
+                else:
+                    sod_assessment = f"Low sodium ({sod_val:.0f}mg per 100g) — heart and vascular friendly."
+            else:
+                sod_assessment = f"Sodium: {sod_raw} mg."
+
+            # Parse potassium clinically
+            pot_val = None
+            try: pot_val = float(pot_raw)
+            except Exception: pass
+
+            if pot_val is not None:
+                if pot_val > 300 and (is_ckd or is_hyperkalemic):
+                    pot_assessment = f"⚠️ Potassium is {pot_val:.0f}mg — requires leaching or strict portion control in kidney disease."
+                else:
+                    pot_assessment = f"Potassium is {pot_val:.0f}mg (manageable)."
+            else:
+                pot_assessment = f"Potassium: {pot_raw} mg."
+
+            # Parse carbs clinically
+            carbs_val = None
+            try: carbs_val = float(carbs_raw)
+            except Exception: pass
+
+            if carbs_val is not None:
+                if carbs_val > 40:
+                    carbs_assessment = f"High carbohydrate density ({carbs_val:.1f}g) — pair with dietary fiber and lean protein to blunt blood glucose spikes."
+                elif carbs_val <= 15:
+                    carbs_assessment = f"Low carbohydrate density ({carbs_val:.1f}g) — minimal impact on blood glucose."
+                else:
+                    carbs_assessment = f"Moderate carbohydrates ({carbs_val:.1f}g) with manageable glycemic profile."
+            else:
+                carbs_assessment = "Carbohydrates are balanced when prepared with fiber and protein."
+
+            closing = (
+                f"Because of its high sodium content, I cannot recommend adding {fname} to your everyday 7-day meal plan. "
+                "Would you like me to suggest a healthy alternative or budget a portion for your Sunday craving protocol?"
+                if is_high_sodium else
+                f"Would you like me to check how {fname} can be mindfully incorporated into your 7-day meal plan?"
+            )
 
             return (
                 f"**{fname}** provides the following nutritional profile per 100g:\n\n"
-                f"• **Calories**: {cals} kcal | **Protein**: {pro}g | **Carbohydrates**: {carbs}g | **Fiber**: {fib}g\n"
-                f"• **Sodium**: {sod} mg | **Potassium**: {pot_kb} mg\n\n"
+                f"• **Calories**: {cals_raw} kcal | **Protein**: {pro_raw}g | **Carbohydrates**: {carbs_raw}g | **Fiber**: {fib_raw}g\n"
+                f"• **Sodium**: {sod_raw} mg | **Potassium**: {pot_raw} mg\n\n"
                 f"**Clinical Assessment**:\n"
-                f"• **Blood Sugar Impact**: With {carbs}g carbohydrates and {fib}g fiber, it has a manageable glycemic profile when paired with protein.\n"
-                f"• **Renal & Blood Pressure**: Contains {sod}mg sodium ({renal_status}).\n\n"
-                f"Would you like me to include {fname} in your 7-day meal plan?"
+                f"• **Blood Sugar Impact**: {carbs_assessment}\n"
+                f"• **Renal & Blood Pressure**: {sod_assessment} {pot_assessment}\n\n"
+                f"{closing}"
             )
     except Exception as exc:
         log.warning("[_handle_food_benefits] KB lookup failed: %s", exc)
@@ -1410,6 +1579,14 @@ def _generate_deep_clinical_response(
     # 2b. Comprehensive Health Assessment / Take on Health Condition
     if _is_health_assessment_intent(msg_low):
         return _handle_comprehensive_health_assessment(user_id, latest, labs, is_ckd, is_htn, is_diabetic, is_hyperkalemic), None
+
+    # 2c. Sweets, Sugar, Desserts & Confectioneries Guidance (Crucial Clinical Priority)
+    if _is_sweets_intent(msg_low):
+        return _handle_sweets_guidance(user_id, msg_low, is_diabetic, is_ckd, is_htn), None
+
+    # 2d. Salty, Packaged & Fried Snacks Guidance (Papad, Pickles, Chips, Namkeen)
+    if _is_salty_snack_intent(msg_low):
+        return _handle_salty_snack_guidance(msg_low, is_htn, is_ckd), None
 
     # 3. Check / Show / Paste Current Diet Schedule
     if _is_show_diet_intent(msg_low):
