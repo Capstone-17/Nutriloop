@@ -6,7 +6,7 @@ sys.dont_write_bytecode = True
 os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
 
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from datetime import datetime, timezone
 from pathlib import Path
@@ -888,4 +888,50 @@ def recommend_weekly_plan(req: WeeklyDietPlanRequest) -> WeeklyDietPlanResponse:
         return plan
     except Exception as ex:
         raise HTTPException(status_code=500, detail=str(ex)) from ex
+
+
+@app.post("/lab/upload-report")
+async def upload_lab_report(file: UploadFile = File(...)) -> Dict[str, Any]:
+    """
+    Accepts an uploaded lab report (.pdf, .docx, .txt), neatly archives it inside
+    Nutriloop_Data/uploaded_reports/ with a timestamped filename, and extracts biomarkers.
+    """
+    try:
+        from backend.db import get_data_dir
+        import re
+
+        contents = await file.read()
+        if not contents:
+            raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+        upload_dir = get_data_dir() / "uploaded_reports"
+        upload_dir.mkdir(parents=True, exist_ok=True)
+
+        orig_name = file.filename or "uploaded_report.pdf"
+        p = Path(orig_name)
+        stem = re.sub(r"[^\w\-.]", "_", p.stem).strip("_") or "report"
+        ext = p.suffix.lower() if p.suffix else ".pdf"
+        now_str = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        target_filename = f"Report_{now_str}_{stem}{ext}"
+        saved_path = upload_dir / target_filename
+        saved_path.write_bytes(contents)
+
+        from backend.lab_agent import LabDocumentAgent
+        res = LabDocumentAgent.process_document(saved_path, filename=saved_path.name)
+        vals = res.get("extracted_values", {})
+        return {
+            "success": res.get("success", False),
+            "original_filename": orig_name,
+            "saved_filename": saved_path.name,
+            "saved_path": str(saved_path),
+            "extracted_count": len(vals),
+            "extracted_values": vals,
+            "matched_details": res.get("matched_details", {}),
+            "clinical_summary": res.get("clinical_summary", ""),
+        }
+    except HTTPException:
+        raise
+    except Exception as ex:
+        raise HTTPException(status_code=500, detail=str(ex)) from ex
+
 

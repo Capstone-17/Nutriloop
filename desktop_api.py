@@ -70,6 +70,33 @@ from backend.ollama_manager import ollama_manager
 log = logging.getLogger(__name__)
 
 
+def get_uploaded_reports_dir() -> Path:
+    """Ensure and return the dedicated folder for uploaded lab reports inside Nutriloop_Data."""
+    from backend.db import get_data_dir
+    d = get_data_dir() / "uploaded_reports"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def save_uploaded_lab_report(file_bytes: bytes, original_filename: str) -> Path:
+    """
+    Saves an uploaded lab report neatly in Nutriloop_Data/uploaded_reports/
+    with a standardized timestamped name: Report_YYYY-MM-DD_HH-MM-SS_<sanitized_name>.
+    """
+    from datetime import datetime
+    import re
+    upload_dir = get_uploaded_reports_dir()
+    p = Path(original_filename)
+    stem = re.sub(r"[^\w\-.]", "_", p.stem).strip("_") or "lab_report"
+    ext = p.suffix.lower() if p.suffix else ".pdf"
+    now_str = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+    target_filename = f"Report_{now_str}_{stem}{ext}"
+    target_path = upload_dir / target_filename
+    target_path.write_bytes(file_bytes)
+    log.info("Neatly stored uploaded lab report at: %s", target_path)
+    return target_path
+
+
 class DesktopAPI:
     """Methods exposed directly to the GUI via window.pywebview.api."""
 
@@ -265,7 +292,8 @@ class DesktopAPI:
 
     def parse_lab_file(self, filename: str, file_base64: str) -> Dict[str, Any]:
         """
-        Parses an uploaded lab report (.pdf, .docx, .txt) delivered via base64.
+        Parses an uploaded lab report (.pdf, .docx, .txt) delivered via base64,
+        and neatly stores the file in Nutriloop_Data/uploaded_reports/ with date and time.
         """
         try:
             import base64
@@ -273,18 +301,31 @@ class DesktopAPI:
             if "," in file_base64:
                 file_base64 = file_base64.split(",", 1)[1]
             raw_bytes = base64.b64decode(file_base64)
+
+            # Neatly archive the report file with timestamp
+            saved_path = save_uploaded_lab_report(raw_bytes, filename)
+
             from backend.lab_agent import LabDocumentAgent
-            res = LabDocumentAgent.process_document(raw_bytes, filename=filename)
+            res = LabDocumentAgent.process_document(saved_path, filename=saved_path.name)
             vals = res.get("extracted_values", {})
+            if vals:
+                try:
+                    pid = vals.get("patient_name") or "John Doe"
+                    self.assess_patient({"user_id": pid, "raw_inputs": vals})
+                except Exception as ex:
+                    log.warning("Auto-assessment on file ingest notice: %s", ex)
+
             return {
                 "success": res.get("success", False),
                 "filename": filename,
+                "saved_filename": saved_path.name,
+                "saved_path": str(saved_path),
                 "extracted": vals,
                 "count": len(vals),
                 "fields": list(vals.keys()),
                 "details": res.get("matched_details", {}),
                 "clinical_summary": res.get("clinical_summary", ""),
-                "message": f"Successfully parsed {len(vals)} biomarker(s) from '{filename}'!" if len(vals) > 0 else f"No recognizable clinical values found in '{filename}'.",
+                "message": f"Successfully parsed {len(vals)} biomarker(s) from '{filename}'! Saved to uploaded_reports/{saved_path.name}." if len(vals) > 0 else f"No recognizable clinical values found in '{filename}'. Saved to uploaded_reports/{saved_path.name}.",
             }
         except Exception as exc:
             log.exception("Error parsing lab file: %s", exc)
@@ -293,7 +334,8 @@ class DesktopAPI:
     def select_and_parse_lab_file(self) -> Dict[str, Any]:
         """
         Opens a native Windows Open File dialog for the user to pick a lab report (.pdf, .docx, .txt).
-        Parses the chosen file and returns all extracted clinical biomarkers.
+        Neatly archives the chosen report in Nutriloop_Data/uploaded_reports/ with date and time,
+        parses the file, and returns all extracted clinical biomarkers.
         """
         try:
             import webview
@@ -318,18 +360,32 @@ class DesktopAPI:
             from backend.lab_agent import LabDocumentAgent
             from pathlib import Path
             p = Path(selected_path)
-            parse_res = LabDocumentAgent.process_document(selected_path, filename=p.name)
+            raw_bytes = p.read_bytes()
+
+            # Neatly archive the report file with timestamp
+            saved_path = save_uploaded_lab_report(raw_bytes, p.name)
+
+            parse_res = LabDocumentAgent.process_document(saved_path, filename=saved_path.name)
             vals = parse_res.get("extracted_values", {})
+            if vals:
+                try:
+                    pid = vals.get("patient_name") or "John Doe"
+                    self.assess_patient({"user_id": pid, "raw_inputs": vals})
+                except Exception as ex:
+                    log.warning("Auto-assessment on file ingest notice: %s", ex)
+
             return {
                 "success": parse_res.get("success", False),
                 "filename": p.name,
+                "saved_filename": saved_path.name,
+                "saved_path": str(saved_path),
                 "file_path": str(p),
                 "extracted": vals,
                 "count": len(vals),
                 "fields": list(vals.keys()),
                 "details": parse_res.get("matched_details", {}),
                 "clinical_summary": parse_res.get("clinical_summary", ""),
-                "message": f"Successfully imported {len(vals)} biomarker(s) from '{p.name}'!" if len(vals) > 0 else f"No recognizable clinical values found in '{p.name}'.",
+                "message": f"Successfully imported {len(vals)} biomarker(s) from '{p.name}'! Saved to uploaded_reports/{saved_path.name}." if len(vals) > 0 else f"No recognizable clinical values found in '{p.name}'. Saved to uploaded_reports/{saved_path.name}.",
             }
         except Exception as exc:
             log.exception("File picker parse error: %s", exc)
@@ -789,9 +845,22 @@ class DesktopAPI:
         provider: Optional[str] = None,
         api_key: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Send consultation message to Dr. Nutriloop AI."""
+        """
+        Send consultation message to Dr. Nutriloop AI.
+        Seamlessly restores existing patient chat context if empty, and
+        persists the updated conversation into SQLite (agent_session).
+        """
         try:
             from backend.chatbot.agent import run_agent
+            from backend.db import get_agent_session, upsert_agent_session
+
+            # 1. Restore historical context if not passed from frontend
+            if not conversation_history:
+                saved = get_agent_session(user_id)
+                if saved and "conversation_history" in saved:
+                    conversation_history = saved["conversation_history"]
+
+            # 2. Run agent turn with Doctor persona
             result = run_agent(
                 user_id=user_id,
                 message=message,
@@ -800,6 +869,24 @@ class DesktopAPI:
                 provider=provider,
                 api_key=api_key,
             )
+
+            # 3. Persist multi-turn conversation into local SQLite agent_session
+            history_to_save = list(conversation_history or [])
+            history_to_save.append({"role": "user", "content": message})
+            history_to_save.append({
+                "role": "assistant",
+                "content": result.get("reply", ""),
+                "engine_mode": result.get("engine_mode", "Nutriloop Clinical AI"),
+                "escalated": result.get("escalated", False),
+            })
+            # Keep up to last 40 conversation turns
+            history_to_save = history_to_save[-40:]
+            upsert_agent_session(
+                user_id=user_id,
+                conversation_history=history_to_save,
+                user_profile={"user_id": user_id, "disease": disease or "general"},
+            )
+
             return result
         except Exception as exc:
             log.exception("Chat execution failure")
@@ -811,6 +898,26 @@ class DesktopAPI:
                 "steps": 0,
                 "engine_mode": "Error",
             }
+
+    def get_chat_session(self, user_id: str) -> Dict[str, Any]:
+        """
+        Fetch persisted conversation history and profile for this patient from SQLite.
+        Enables multi-turn continuity across application restarts and multiple days.
+        """
+        try:
+            from backend.db import get_agent_session
+            sess = get_agent_session(user_id)
+            if sess:
+                return {
+                    "success": True,
+                    "conversation_history": sess.get("conversation_history", []),
+                    "user_profile": sess.get("user_profile", {}),
+                    "updated_at": sess.get("updated_at"),
+                }
+            return {"success": True, "conversation_history": [], "user_profile": {}}
+        except Exception as exc:
+            log.warning("Could not fetch chat session for %s: %s", user_id, exc)
+            return {"success": False, "conversation_history": [], "error": str(exc)}
 
     def save_ai_settings(self, provider: str, api_key: Optional[str] = None) -> Dict[str, Any]:
         """Save AI provider preference and optional API key."""

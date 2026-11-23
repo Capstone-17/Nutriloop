@@ -361,13 +361,35 @@ function restorePageState(pageId) {
             <img src="../assets/Nutriloop_2.png" alt="Dr. Nutriloop" class="bot-avatar-img">
           </div>
           <div class="chat-bubble">
-            <p>Hello! I'm Nutriloop, your clinical nutrition assistant. How can I help you today with your diet, meals, or nutrition questions?</p>
+            <p>Hello! I'm Dr. Nutriloop, your clinical nutrition companion 🌟. Whether you'd like to adjust your meal plan, explore healthy culinary alternatives, or review your biomarker numbers, I'm here to support you. How are you feeling today?</p>
           </div>
         </div>
       `;
       chatHistory.forEach((msg) => {
-        appendChatBubble(msg.role, msg.content, msg.engineMode, msg.isEscalated);
+        appendChatBubble(msg.role, msg.content, msg.engineMode || msg.engine_mode, msg.isEscalated || msg.escalated);
       });
+    } else if (container && chatHistory.length === 0 && window.pywebview?.api?.get_chat_session) {
+      const curUser = document.getElementById("p-user-id")?.value || "John Doe";
+      window.pywebview.api.get_chat_session(curUser).then((sess) => {
+        if (sess && sess.conversation_history && sess.conversation_history.length > 0) {
+          chatHistory = sess.conversation_history;
+          container.innerHTML = `
+            <div class="chat-msg assistant">
+              <div class="chat-avatar bot-avatar">
+                <img src="../assets/Nutriloop_2.png" alt="Dr. Nutriloop" class="bot-avatar-img">
+              </div>
+              <div class="chat-bubble">
+                <p>Welcome back! I've restored our previous consultation context. How can I assist you with your diet and health goals today? 🥗✨</p>
+              </div>
+            </div>
+          `;
+          chatHistory.forEach((msg) => {
+            appendChatBubble(msg.role, msg.content, msg.engine_mode || msg.engineMode, msg.escalated || msg.isEscalated);
+          });
+          const scrollEl = document.querySelector(".chat-messages-scroll-area");
+          if (scrollEl) scrollEl.scrollTop = scrollEl.scrollHeight;
+        }
+      }).catch(console.warn);
     }
     const scrollEl = document.querySelector(".chat-messages-scroll-area");
     if (scrollEl) {
@@ -941,11 +963,43 @@ function runDeleteActiveTest() {
    Multi-Disease Risk Assessment & Event Listeners
    ────────────────────────────────────────────────────────────────────────── */
 
-function updateBmiFromHeightWeight() {
+function syncHeightFromCm() {
+  const inputHt = document.getElementById("input-height");
+  const inputFt = document.getElementById("input-height-ft");
+  const inputIn = document.getElementById("input-height-in");
+  const cm = parseFloat(inputHt?.value);
+  if (cm && cm > 0) {
+    const totIn = cm / 2.54;
+    const ft = Math.floor(totIn / 12);
+    const inc = Math.round((totIn % 12) * 10) / 10;
+    if (inputFt) inputFt.value = ft;
+    if (inputIn) inputIn.value = inc;
+  }
+}
+
+function syncHeightFromFtIn() {
+  const inputHt = document.getElementById("input-height");
+  const inputFt = document.getElementById("input-height-ft");
+  const inputIn = document.getElementById("input-height-in");
+  const ft = parseFloat(inputFt?.value) || 0;
+  const inc = parseFloat(inputIn?.value) || 0;
+  if (ft > 0 || inc > 0) {
+    const cm = Math.round(((ft * 12) + inc) * 2.54 * 10) / 10;
+    if (inputHt) {
+      inputHt.value = cm;
+      updateBmiFromHeightWeight(false);
+    }
+  }
+}
+
+function updateBmiFromHeightWeight(syncFt = true) {
   const inputHt = document.getElementById("input-height");
   const inputWt = document.getElementById("input-weight");
   const h = parseFloat(inputHt?.value);
   const w = parseFloat(inputWt?.value);
+  if (syncFt) {
+    syncHeightFromCm();
+  }
   if (h && w && h >= 40 && w >= 10) {
     const hM = h / 100;
     const bmi = Math.round((w / (hM * hM)) * 10) / 10;
@@ -1055,8 +1109,33 @@ function setupAssessmentListeners() {
   });
 
   // Quick Height & Weight inputs
-  document.getElementById("input-height")?.addEventListener("input", updateBmiFromHeightWeight);
-  document.getElementById("input-weight")?.addEventListener("input", updateBmiFromHeightWeight);
+  document.getElementById("input-height")?.addEventListener("input", () => updateBmiFromHeightWeight(true));
+  document.getElementById("input-weight")?.addEventListener("input", () => updateBmiFromHeightWeight(false));
+
+  // Height Unit Switcher (cm vs ft+in)
+  const btnUnitCm = document.getElementById("btn-unit-cm");
+  const btnUnitFt = document.getElementById("btn-unit-ft");
+  const wrapCm = document.getElementById("wrap-height-cm");
+  const wrapFt = document.getElementById("wrap-height-ft");
+  const lblHeight = document.getElementById("lbl-height");
+
+  btnUnitCm?.addEventListener("click", () => {
+    btnUnitCm.classList.add("active");
+    btnUnitFt?.classList.remove("active");
+    if (wrapCm) wrapCm.style.display = "flex";
+    if (wrapFt) wrapFt.style.display = "none";
+  });
+
+  btnUnitFt?.addEventListener("click", () => {
+    btnUnitFt.classList.add("active");
+    btnUnitCm?.classList.remove("active");
+    if (wrapCm) wrapCm.style.display = "none";
+    if (wrapFt) wrapFt.style.display = "grid";
+    syncHeightFromCm();
+  });
+
+  document.getElementById("input-height-ft")?.addEventListener("input", syncHeightFromFtIn);
+  document.getElementById("input-height-in")?.addEventListener("input", syncHeightFromFtIn);
 
   // Biological Sex Toggle
   document.getElementById("btn-sex-male")?.addEventListener("click", () => {
@@ -1267,6 +1346,7 @@ function applyExtractedBiomarkers(res) {
     PAGE_STATE.assessment.quick_height = vals.height_cm;
     const el = document.getElementById("input-height");
     if (el) el.value = vals.height_cm;
+    syncHeightFromCm();
   }
   if (vals.weight_kg != null) {
     PAGE_STATE.assessment.quick_weight = vals.weight_kg;

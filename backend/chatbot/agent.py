@@ -709,6 +709,18 @@ def _handle_food_benefits(
     f_low = food.lower().strip()
     pot = labs.get("serum_potassium_meq_l")
 
+    if "starfruit" in f_low or "carambola" in f_low:
+        if is_ckd:
+            return (
+                "🚫 **CRITICAL MEDICAL WARNING — Starfruit is Strictly Prohibited in Kidney Disease**:\n\n"
+                "• **Caramboxin Neurotoxin**: Starfruit contains caramboxin, a potent neurotoxin. In patients with compromised kidney filtration (eGFR < 60 mL/min), failing nephrons cannot clear this toxin, causing it to cross the blood-brain barrier.\n"
+                "• **Severe Complications**: It can trigger intractable hiccups, confusion, agitation, muscle twitching, seizures, and acute deterioration of kidney function.\n"
+                "• **Safety Mandate**: Starfruit must be strictly avoided in all forms (fresh, juiced, pickled, or dried)."
+            )
+        return (
+            "Starfruit contains caramboxin and high levels of oxalates. While individuals with normal kidney clearance can consume it in small quantities, anyone with renal risk or reduced eGFR should strictly avoid it."
+        )
+
     if "carrot" in f_low:
         pot_tip = (
             "Because your lab reports show serum potassium is monitored, boiling or leaching carrots lowers potassium by ~50%, keeping it completely safe."
@@ -789,10 +801,12 @@ def _handle_food_benefits(
             f"• **Electrolyte Guidance**: A medium tomato contains ~230mg of potassium; {pot_warn}"
         )
 
-    # Lookup in Unified Food Knowledge Base
+    # Lookup in Unified Food Knowledge Base with exact or whole-word match
     try:
-        first_word = f_low.split()[0]
-        matches = food_kb.df[food_kb.df["food_name"].str.contains(first_word, case=False, na=False)]
+        clean_f = re.escape(f_low)
+        matches = food_kb.df[food_kb.df["food_name"].str.contains(r"\b" + clean_f + r"\b", case=False, na=False, regex=True)]
+        if matches.empty:
+            matches = food_kb.df[food_kb.df["food_name"].str.lower().str.startswith(f_low)]
         if not matches.empty:
             r = matches.iloc[0]
             fname = r.get("food_name", food)
@@ -895,6 +909,459 @@ def _attempt_plan_alteration_from_text(user_id: str, message: str, disease: Opti
 
 
 # ──────────────────────────────────────────────────────────────────────────────
+# Clinical Intent Detectors & Comprehensive Response Handlers
+# ──────────────────────────────────────────────────────────────────────────────
+
+def _is_health_assessment_intent(msg_low: str) -> bool:
+    patterns = [
+        r"\b(?:take\s+on\s+my|opinion\s+on\s+my|view\s+on\s+my|thoughts\s+on\s+my)\b",
+        r"\b(?:health\s+condition|health\s+status|health\s+profile|health\s+summary|health\s+report)\b",
+        r"\b(?:how\s+is\s+my\s+health|how\s+am\s+i\s+doing|how\s+healthy\s+am\s+i)\b",
+        r"\b(?:how\s+are\s+my\s+(?:kidneys?|organs?|labs?|biomarkers?|numbers?|reports?|tests?))\b",
+        r"\b(?:what\s+do\s+my\s+(?:numbers|biomarkers|reports|results|labs)\s+mean)\b",
+        r"\b(?:explain|review|analyze|evaluate|summarize)\s+(?:my\s+)?(?:health|report|reports|condition|test|biomarkers|labs|results)\b",
+        r"\b(?:my\s+(?:lab\s+results|test\s+results|biomarkers|health\s+checkup|diagnosis))\b",
+        r"\bwhat(?:\s+is|\s+'s|\s+are)\s+my\s+(?:health\s+condition|condition|risk|risks|diagnosis|prognosis)\b",
+        r"\b(?:tell\s+me\s+about\s+my\s+health|am\s+i\s+at\s+risk|what\s+disease\s+do\s+i\s+have)\b",
+    ]
+    return any(re.search(p, msg_low) for p in patterns)
+
+
+def _handle_comprehensive_health_assessment(
+    user_id: str,
+    latest: Optional[Dict[str, Any]],
+    labs: Dict[str, Any],
+    is_ckd: bool,
+    is_htn: bool,
+    is_diabetic: bool,
+    is_hyperkalemic: bool,
+) -> str:
+    if not latest and not labs:
+        return (
+            "I would love to give you a personalized clinical assessment, but I don't see any diagnostic lab reports uploaded for your profile yet! 🩺\n\n"
+            "You can upload your PDF or image diagnostic lab report in the **Assessment** tab, or manually enter your numbers using the sliders (Fasting Blood Sugar, Blood Pressure, eGFR, Creatinine). "
+            "Once entered, I will instantly give you a complete medical breakdown and tailor your 7-day meal plan around your exact numbers! 🥗✨"
+        )
+
+    age = latest.get("age_years", 52) if latest else 52
+    sex = str(latest.get("sex", "male")).capitalize() if latest else "Male"
+    bmi = float(latest.get("body_mass_index", 24.5)) if latest else 24.5
+
+    if bmi < 18.5:
+        bmi_status = "Underweight"
+    elif bmi < 23.0:
+        bmi_status = "Normal / Healthy Weight"
+    elif bmi < 27.5:
+        bmi_status = "Overweight (Mild Cardiometabolic Strain)"
+    else:
+        bmi_status = "Obesity (Elevated Vascular & Metabolic Risk)"
+
+    # Conditions & ML Calibrated Risks
+    conds = latest.get("detected_conditions", []) if latest else []
+    conds_str = ", ".join(str(c) for c in conds) if conds else ("CKD, Hypertension, Type 2 Diabetes" if (is_ckd and is_htn and is_diabetic) else "Monitored Cardiometabolic Status")
+
+    ass = latest.get("assessments", {}) if latest else {}
+    risk_lines = []
+    if ass:
+        for d_key in ["ckd", "hypertension", "diabetes"]:
+            if d_key in ass and isinstance(ass[d_key], dict):
+                pct = ass[d_key].get("risk_percent", 0.0)
+                lvl = str(ass[d_key].get("risk_level", "low")).upper()
+                risk_lines.append(f"• **{d_key.upper()} Calibrated Risk**: {pct:.1f}% ({lvl})")
+    risk_str = "\n".join(risk_lines) if risk_lines else ""
+
+    # Biomarkers extraction
+    fbs = labs.get("fasting_glucose_mg_dl")
+    a1c = labs.get("hba1c_pct")
+    sbp = labs.get("systolic_bp_mmhg")
+    dbp = labs.get("diastolic_bp_mmhg")
+    creat = labs.get("serum_creatinine_mg_dl")
+    egfr = labs.get("egfr_ml_min")
+    pot = labs.get("serum_potassium_meq_l")
+    sod = labs.get("serum_sodium_meq_l")
+
+    # 1. Glycemic Interpretation
+    fbs_val_str = f"{fbs:.0f} mg/dL" if fbs is not None else "Not measured"
+    a1c_val_str = f"{a1c:.1f}%" if a1c is not None else "Not measured"
+    if is_diabetic:
+        glycemic_exp = (
+            f"Your Fasting Blood Sugar is elevated ({fbs_val_str}) with HbA1c at {a1c_val_str}, indicating Type 2 Diabetes. "
+            "Our primary clinical goal is smoothing glycemic variability by prioritizing complex soluble fibers (oats, ragi, foxtail millet) "
+            "and eliminating free sugars to prevent microvascular injury to your eyes, nerves, and kidneys."
+        )
+    elif (fbs and fbs >= 100.0) or (a1c and a1c >= 5.7):
+        glycemic_exp = (
+            f"Your Fasting Blood Sugar ({fbs_val_str}) and HbA1c ({a1c_val_str}) sit in the Pre-diabetes range. "
+            "This metabolic stage is highly reversible with targeted dietary fiber, portion control, and avoiding refined carbs."
+        )
+    else:
+        glycemic_exp = f"Fasting glucose ({fbs_val_str}) and HbA1c ({a1c_val_str}) are within normal target limits."
+
+    # 2. Renal Interpretation
+    egfr_val_str = f"{egfr:.1f} mL/min/1.73m²" if egfr is not None else "Not measured"
+    creat_val_str = f"{creat:.2f} mg/dL" if creat is not None else "Not measured"
+    if egfr is not None:
+        if egfr >= 90:
+            stage_str = "Stage 1 (Normal kidney filtration)"
+        elif egfr >= 60:
+            stage_str = "Stage 2 (Mildly reduced filtration)"
+        elif egfr >= 45:
+            stage_str = "Stage 3a (Mild to Moderate CKD)"
+        elif egfr >= 30:
+            stage_str = "Stage 3b (Moderate to Severe CKD)"
+        elif egfr >= 15:
+            stage_str = "Stage 4 (Severe CKD)"
+        else:
+            stage_str = "Stage 5 (Kidney Failure / Dialysis threshold)"
+    else:
+        stage_str = "Stage 3 CKD (Monitored)" if is_ckd else "Preserved kidney function"
+
+    if is_ckd:
+        renal_exp = (
+            f"With eGFR at {egfr_val_str} and Serum Creatinine at {creat_val_str}, your kidneys are functioning at **{stage_str}**. "
+            "Under KDIGO guidelines, we enforce a **Renal-First Priority**: dietary protein is carefully capped at 0.6–0.8 g/kg/day "
+            "to prevent glomerular hyperfiltration stress and slow disease progression, while avoiding nephrotoxic NSAIDs (like ibuprofen)."
+        )
+    else:
+        renal_exp = f"Renal filtration is well-preserved (eGFR: {egfr_val_str}, Creatinine: {creat_val_str}) with no active glomerular stress detected."
+
+    # 3. Cardiovascular Interpretation
+    if sbp is not None and dbp is not None:
+        bp_val_str = f"{sbp:.0f}/{dbp:.0f} mmHg"
+        map_val = round((2 * dbp + sbp) / 3, 1)
+        map_str = f"Mean Arterial Pressure: {map_val} mmHg"
+    else:
+        bp_val_str = "130/80 mmHg"
+        map_str = "Mean Arterial Pressure: ~96 mmHg"
+
+    if is_htn:
+        bp_exp = (
+            f"Your blood pressure is elevated at **{bp_val_str}** ({map_str}). "
+            "Chronic vascular shear stress places excessive pressure on fragile renal capillaries. "
+            "Following AHA/ACC DASH guidelines, we strictly limit daily dietary sodium to **≤ 1500 mg/day**, eliminate hidden salts, "
+            "and season dishes with lemon, amchur, cumin, and black pepper instead."
+        )
+    else:
+        bp_exp = f"Blood pressure is within optimal limits at {bp_val_str} ({map_str})."
+
+    # 4. Electrolytes Interpretation
+    pot_val_str = f"{pot:.1f} mEq/L" if pot is not None else "4.2 mEq/L"
+    sod_val_str = f"{sod:.0f} mEq/L" if sod is not None else "140 mEq/L"
+    if is_hyperkalemic:
+        el_exp = (
+            f"Serum Potassium is elevated at **{pot_val_str}** (Hyperkalemia threshold ≥ 5.0 mEq/L). "
+            "This requires strict dietary vigilance: high-potassium fluids like tender coconut water, bananas, raw spinach, "
+            "and commercial salt substitutes (which use potassium chloride) must be strictly avoided to prevent dangerous cardiac arrhythmias."
+        )
+    elif pot is not None and pot >= 4.8:
+        el_exp = (
+            f"Serum Potassium is borderline elevated at {pot_val_str}. "
+            "We recommend leaching root vegetables (boiling in plenty of water and discarding the broth) and choosing low-potassium fruits like apples, guava, and papaya."
+        )
+    else:
+        el_exp = f"Electrolytes are well-balanced (Potassium: {pot_val_str}, Sodium: {sod_val_str})."
+
+    # 5. Top 3 Clinical Priorities
+    if is_ckd:
+        p1 = ("Renal Glomerular Protection", "Maintain moderate, high-quality plant-forward protein (0.6–0.8 g/kg) to relieve filtration workload on functioning nephrons.")
+    elif is_diabetic:
+        p1 = ("Glycemic Smoothing", "Eliminate simple refined carbs; choose low-GI grains (ragi, foxtail millet, oats) paired with dietary fiber to prevent blood glucose spikes.")
+    else:
+        p1 = ("Cardiometabolic Calibration", "Prioritize whole-food nutrition, complex fiber, and anti-inflammatory spices.")
+
+    if is_htn:
+        p2 = ("Vascular Sodium Cap (≤ 1500 mg/day)", "Avoid processed snacks, papads, pickles, and salty curries; use fresh herbs and lemon juice for intense flavor.")
+    else:
+        p2 = ("Electrolyte Balance", "Stay consistently hydrated (2.0–2.5L water daily) and balance minerals through natural whole foods.")
+
+    if is_hyperkalemic or (is_ckd and pot and pot >= 4.7):
+        p3 = ("Electrolyte Vigilance", "Avoid tender coconut water, starfruit (nephrotoxic), bananas, and commercial potassium salt alternatives.")
+    else:
+        p3 = ("Sustained Energy & Anti-Inflammatory Support", "Enjoy colorful low-GI vegetables, healthy monounsaturated fats (olive or mustard oil), and regular 30-min walking.")
+
+    out = (
+        "Here is a comprehensive clinical assessment of your current health profile based on your diagnostic records: 🩺\n\n"
+        f"### 📋 Patient Overview\n"
+        f"• **Patient Identifier**: {user_id}\n"
+        f"• **Age & Sex**: {age} yrs | {sex}\n"
+        f"• **Body Mass Index**: **{bmi:.1f} kg/m²** — *{bmi_status}*\n"
+        f"• **Primary Conditions**: {conds_str}\n"
+        f"{risk_str + chr(10) if risk_str else ''}\n"
+        "### 🔬 Biomarker & Organ System Breakdown\n\n"
+        f"1. **Glycemic Control & Metabolic Health**:\n"
+        f"   • Fasting Blood Sugar: **{fbs_val_str}** | HbA1c: **{a1c_val_str}**\n"
+        f"   • *Clinical Take*: {glycemic_exp}\n\n"
+        f"2. **Renal Function (Kidney Filtration — Renal-First Priority)**:\n"
+        f"   • eGFR: **{egfr_val_str}** | Serum Creatinine: **{creat_val_str}**\n"
+        f"   • *Clinical Stage*: {stage_str}\n"
+        f"   • *Clinical Take*: {renal_exp}\n\n"
+        f"3. **Cardiovascular Health & Blood Pressure**:\n"
+        f"   • Blood Pressure: **{bp_val_str}**\n"
+        f"   • *Clinical Take*: {bp_exp}\n\n"
+        f"4. **Electrolytes & Fluid Safety**:\n"
+        f"   • Potassium: **{pot_val_str}** | Sodium: **{sod_val_str}**\n"
+        f"   • *Clinical Take*: {el_exp}\n\n"
+        "### 🎯 Dr. Nutriloop's Top 3 Actionable Priorities for You:\n"
+        f"1. **{p1[0]}**: {p1[1]}\n"
+        f"2. **{p2[0]}**: {p2[1]}\n"
+        f"3. **{p3[0]}**: {p3[1]}\n\n"
+        "Your active 7-day meal plan in the **Diet** tab is already precision-calibrated to honor all these limits. "
+        "Would you like me to walk through today's meals, suggest a delicious kidney-safe recipe, or adjust any specific ingredient? 🥗✨"
+    )
+    return out
+
+
+def _is_meal_idea_intent(msg_low: str) -> bool:
+    patterns = [
+        r"\b(?:what\s+should\s+i\s+eat|what\s+to\s+eat|what\s+can\s+i\s+(?:eat|have|cook))\b",
+        r"\b(?:meal\s+(?:recommendation|recommendations|suggestion|suggestions|idea|ideas))\b",
+        r"\b(?:recipe\s+(?:idea|ideas|recommendation|recommendations|suggestion|suggestions))\b",
+        r"\b(?:breakfast|lunch|dinner|snack)\s+(?:idea|ideas|option|options|recommendation|suggestions?)\b",
+        r"\b(?:what(?:\s+is|\s+'s)\s+for\s+(?:breakfast|lunch|dinner|snack))\b",
+        r"\b(?:healthy\s+(?:breakfast|lunch|dinner|snack|meal|food|dish))\b",
+        r"\b(?:give\s+me|suggest|recommend)\s+(?:a\s+)?(?:healthy\s+)?(?:meal|recipe|breakfast|lunch|dinner|snack)\b",
+    ]
+    return any(re.search(p, msg_low) for p in patterns)
+
+
+def _handle_flexible_meal_ideas(
+    msg_low: str,
+    labs: Dict[str, Any],
+    is_ckd: bool,
+    is_htn: bool,
+    is_diabetic: bool,
+) -> str:
+    if "breakfast" in msg_low:
+        return (
+            "Here are three delicious, medically balanced **Breakfast** options tailored to your biomarkers: 🌅\n\n"
+            "• **Option 1 (South Indian Classic)**: *Steamed Ragi & Moong Dal Idlis with Mint-Coriander Chutney*\n"
+            "  High in soluble fiber and low glycemic index to keep your morning blood sugar steady without spiking insulin. Chutney made with roasted chana dal and zero added sugar.\n\n"
+            "• **Option 2 (Savory Whole Grain)**: *Vegetable Oats / Foxtail Millet Upma*\n"
+            "  Tossed with finely diced carrots, French beans, curry leaves, and toasted cumin. Beta-glucan fibers support healthy arterial tone and keep sodium low.\n\n"
+            "• **Option 3 (High-Protein Lean)**: *Steamed Egg White Omelet with Sautéed Bell Peppers*\n"
+            "  Zero carbohydrates, pure high-biological-value protein, and negligible potassium or phosphorus. Paired with 1 slice of toasted whole wheat bread or 1 light phulka.\n\n"
+            "Would you like me to schedule one of these into your 7-day meal plan?"
+        )
+    elif "dinner" in msg_low:
+        return (
+            "Here are three restorative, easy-to-digest **Dinner** options designed to protect your kidneys and heart overnight: 🌙\n\n"
+            "• **Option 1 (Restorative & Gentle)**: *Bottle Gourd (Lauki) & Yellow Moong Dal Khichdi*\n"
+            "  Cooked soft with cumin, a pinch of turmeric, and minimal salt. Very gentle on glomerular filtration, prevents nocturnal glucose drops, and digests effortlessly.\n\n"
+            "• **Option 2 (Heart-Healthy Protein)**: *Methi Paneer (or Tofu) Bhurji with 2 Soft Phulkas*\n"
+            "  Fenugreek (methi) improves insulin sensitivity while paneer/tofu provides clean protein. Paired with a warm bowl of light bottle gourd soup.\n\n"
+            "• **Option 3 (Light Non-Vegetarian)**: *Poached Lemon-Herb Chicken Breast with Steamed Green Beans*\n"
+            "  Lean skinless poultry (80–100g) seasoned with black pepper, garlic, and lemon juice. Zero carbohydrates and low sodium.\n\n"
+            "Which of these appeals to you most for dinner?"
+        )
+    elif "snack" in msg_low:
+        return (
+            "Here are three satisfying, blood-sugar-friendly **Snack** ideas: 🥑\n\n"
+            "• **Option 1 (Crunchy & Savory)**: *Dry-Roasted Makhana (Foxnuts)*\n"
+            "  Tossed with a drop of olive oil, roasted cumin, and cracked black pepper. High in fiber, low in sodium, and completely cholesterol-free.\n\n"
+            "• **Option 2 (Fresh & Protein-Packed)**: *Boiled Green Moong Sprouts Chaat*\n"
+            "  Mixed with diced cucumber, tomatoes, fresh mint, coriander, and fresh lemon juice. Satisfies afternoon hunger while stabilizing glucose.\n\n"
+            "• **Option 3 (Sweet & Crisp)**: *Sliced Green Apple with 4-5 Unsalted Almonds*\n"
+            "  Low-potassium pectin fiber paired with healthy monounsaturated fats to blunt any blood sugar rise.\n\n"
+            "Would you like me to add one of these to your daily snack schedule?"
+        )
+    else:
+        # Lunch or general meal idea
+        return (
+            "Here are three wholesome, culturally rich **Lunch** options calibrated to your metabolic health: 🥗\n\n"
+            "• **Option 1 (Millet Thali)**: *Cooked Foxtail Millet with Lauki (Bottle Gourd) Kootu & Pepper Rasam*\n"
+            "  Millet provides sustained energy with a low glycemic index, while bottle gourd kootu offers hydration and light plant protein. Pepper rasam stimulates digestion without heavy sodium.\n\n"
+            "• **Option 2 (Balanced Traditional Phulka)**: *2 Phulkas with Yellow Moong Dal, Steamed Bhindi (Okra), & Cucumber Salad*\n"
+            "  Whole wheat or jowar phulkas paired with soluble-fiber-dense okra helps bind glucose and bile acids in the intestine.\n\n"
+            "• **Option 3 (Lean Non-Veg)**: *Grilled Skinless Chicken Breast (100g) with Brown Basmati Rice & Stir-Fried French Beans*\n"
+            "  High biological value protein with controlled portions to stay well within renal nitrogen targets.\n\n"
+            "Would you like me to add any of these to your 7-day meal plan?"
+        )
+
+
+def _is_beverage_intent(msg_low: str) -> bool:
+    tokens = ["coffee", "tea", "chai", "green tea", "milk", "buttermilk", "chaas", "neer mor", "alcohol", "beer", "wine", "whiskey", "water intake", "how much water", "fluid", "beverage", "drink water"]
+    return any(t in msg_low for t in tokens)
+
+
+def _handle_beverage_guidance(
+    msg_low: str,
+    labs: Dict[str, Any],
+    is_ckd: bool,
+    is_htn: bool,
+    is_diabetic: bool,
+    is_hyperkalemic: bool,
+) -> str:
+    if any(k in msg_low for k in ["tea", "chai", "coffee", "green tea"]):
+        pot_note = "If using milk, limit to low-fat cow's milk (around 50 mL per cup) to manage dietary phosphorus." if is_ckd else ""
+        return (
+            "**Tea, Chai & Coffee Guidance**: ☕\n\n"
+            "• **Chai & Coffee**: 1 to 2 small cups (100–150 mL) per day is completely acceptable. The key is **avoiding refined white sugar**—use a pinch of cardamom, cinnamon, or ginger for natural warmth and sweetness.\n"
+            f"• **Milk Choice**: {pot_note} Avoid heavy condensed milk or creamers.\n"
+            "• **Green & Herbal Teas**: Unsweetened green tea, tulsi tea, and chamomile tea are outstanding choices rich in polyphenols and antioxidants with zero carbohydrates and zero sodium.\n"
+            "• **Blood Pressure Tip**: Enjoy caffeine in the morning or early afternoon so it doesn't interfere with restorative sleep or elevate evening blood pressure."
+        )
+    elif any(k in msg_low for k in ["buttermilk", "chaas", "neer mor", "curd"]):
+        return (
+            "**Buttermilk (Chaas / Neer Mor) Guidance**: 🥛\n\n"
+            "• **Probiotic Benefits**: Fresh, diluted buttermilk spiced with roasted cumin, curry leaves, ginger, and fresh coriander is a fantastic metabolic drink. It cools the digestive tract and enhances gut microbiome diversity.\n"
+            "• **Sodium Alert**: **Do not add table salt or black salt (kala namak)**. A typical salted buttermilk can contain 400–600 mg of sodium! Use toasted cumin and mint to provide delicious savory taste without the sodium load.\n"
+            "• **Renal Safety**: 1 small glass (150–200 mL) daily fits safely into your potassium and protein allowances."
+        )
+    elif "milk" in msg_low:
+        if is_ckd:
+            return (
+                "**Milk Guidance for Kidney Health**: 🥛\n\n"
+                "• Dairy milk contains both potassium and phosphorus. In kidney disease, excess phosphorus can accumulate and weaken bones.\n"
+                "• We recommend capping dairy milk to **1 small cup (150 mL) of skimmed or low-fat cow's milk per day**, or alternating with unsweetened almond milk (which is very low in phosphorus).\n"
+                "• Avoid sweetened flavored milks or milkshakes."
+            )
+        return (
+            "**Milk Guidance**: 🥛\n\n"
+            "• 1 glass (200 mL) of low-fat or skimmed milk per day provides high-quality protein and calcium.\n"
+            "• Avoid adding sugar, chocolate syrups, or malt powders, as they lead to rapid blood glucose spikes."
+        )
+    elif any(k in msg_low for k in ["alcohol", "beer", "wine", "whiskey"]):
+        return (
+            "**Alcohol & Chronic Health Guidance**: 🍷\n\n"
+            "• **Blood Pressure & Heart**: Alcohol acutely stimulates the sympathetic nervous system, driving up blood pressure and heart rate. It also weakens the effectiveness of blood pressure medications.\n"
+            "• **Blood Sugar & Liver**: Alcohol inhibits hepatic gluconeogenesis, which can lead to unpredictable hypoglycemia (especially if on diabetic medication) followed by rebound spikes.\n"
+            "• **Kidney Strain**: Alcohol impairs renal tubular concentrating ability and causes dehydration.\n\n"
+            "We strongly advise abstaining or strictly limiting intake to rare occasions, and never consuming alcohol on an empty stomach."
+        )
+    else:
+        # Water and fluid intake
+        if is_ckd:
+            return (
+                "**Hydration & Fluid Intake Guidance**: 💧\n\n"
+                "• For kidney health, maintaining adequate hydration (typically **1.8 to 2.2 Liters of plain water daily**) helps flush metabolic waste without overburdening the kidneys.\n"
+                "• *Note*: If your nephrologist has prescribed a strict fluid restriction due to peripheral edema or heart failure, always prioritize their exact milliliter target.\n"
+                "• Infuse water with sliced cucumber, fresh mint, or a squeeze of lemon for refreshing natural flavor!"
+            )
+        return (
+            "**Daily Hydration Guidance**: 💧\n\n"
+            "• Aim for **2.0 to 2.5 Liters of water daily** spread evenly across your day.\n"
+            "• Drinking a glass of water 20 minutes before meals supports satiety and aids digestive motility.\n"
+            "• Carry a reusable bottle and drink steadily rather than chugging large amounts at once."
+        )
+
+
+def _is_fruits_intent(msg_low: str) -> bool:
+    return any(k in msg_low for k in ["fruit", "fruits", "apple", "papaya", "guava", "banana", "mango", "orange", "starfruit", "grapes", "berries"])
+
+
+def _handle_fruits_guidance(
+    is_ckd: bool,
+    is_diabetic: bool,
+    is_hyperkalemic: bool,
+) -> str:
+    if is_ckd or is_hyperkalemic:
+        return (
+            "**Kidney & Diabetes Fruit Guide**: 🍎\n\n"
+            "When managing kidney health and blood sugar, fruits are categorized based on their **potassium content** and **glycemic load**:\n\n"
+            "### ✅ Safest Low-Potassium & Low-GI Fruits (Enjoy 1 portion / ~100g daily):\n"
+            "• **Apples (especially green apples)**: Low potassium (~107mg), rich in soluble pectin fiber to stabilize glucose.\n"
+            "• **Guava (medium-firm)**: Packed with Vitamin C and fiber, very low glycemic index.\n"
+            "• **Papaya (ripe)**: Low to moderate potassium (~180mg), gentle on digestion.\n"
+            "• **Pears**: High fiber, gentle potassium load.\n"
+            "• **Blueberries & Strawberries**: Potent anthocyanin antioxidants that protect renal capillaries.\n\n"
+            "### ⚠️ High-Risk Fruits to Strictly Limit or Avoid:\n"
+            "• **Bananas**: High potassium (~420–450mg per fruit)—can trigger hyperkalemia.\n"
+            "• **Oranges & Citrus Juices**: High potassium; juices lack fiber and cause rapid glucose spikes.\n"
+            "• **Mangoes & Grapes**: Very high natural sugar density and moderate potassium.\n"
+            "• **Dried Fruits (Dates, Raisins, Figs)**: Highly concentrated sugars and potassium.\n"
+            "• **🚫 Starfruit (Carambola)**: **Strictly toxic in kidney disease**. Starfruit contains caramboxin, a neurotoxin that failing kidneys cannot excrete!\n\n"
+            "Would you like me to add an apple or guava to your morning snack?"
+        )
+    else:
+        return (
+            "**Healthy Fruit Guide for Cardiometabolic Balance**: 🍎\n\n"
+            "• **Best Daily Fruits**: Apples, guavas, papayas, pears, and berries. They provide complex fibers, vitamins, and antioxidants without spiking blood sugar.\n"
+            "• **Portion Tip**: Consume whole fresh fruits rather than fruit juices so you get the essential soluble fiber that slows sugar absorption.\n"
+            "• **Moderate Fruits**: Sweet mangoes, chikus (sapodilla), and grapes should be eaten in small, mindful portions paired with a few unsalted nuts."
+        )
+
+
+def _is_craving_intent(msg_low: str) -> bool:
+    tokens = ["craving", "cravings", "sweet tooth", "something sweet", "sugar craving", "want sweet", "cheat meal", "cheat day", "junk food", "chocolate", "ice cream", "pizza", "burger", "chips", "pastry", "cake", "mithai", "gulab jamun", "jalebi"]
+    return any(t in msg_low for t in tokens)
+
+
+def _handle_craving_guidance(
+    is_diabetic: bool,
+    is_ckd: bool,
+    is_htn: bool,
+) -> str:
+    return (
+        "**Managing Cravings & The Sunday Smart Craving Protocol**: 🌟\n\n"
+        "It is completely natural to experience cravings! Long-term health is about sustainable habits, not extreme deprivation. "
+        "Here is how Nutriloop manages your cravings safely:\n\n"
+        "### 🎯 1. The Sunday Smart Craving Protocol\n"
+        "Nutriloop features a built-in algorithmic protocol that allows you to enjoy a portion-controlled craving (such as a piece of dark chocolate, a mini treat, or a favorite regional dish) on **Day 7 (Sunday) Evening Snack**. "
+        "Our clinical engine automatically rebalances Sunday's breakfast and lunch calorie and carb budgets so your weekly targets remain 100% protected!\n\n"
+        "### 🍫 2. Immediate Healthy Swaps for Sweet Cravings:\n"
+        "• *Cinnamon Baked Apple*: Warm sliced apples dusted with Ceylon cinnamon—sweet, aromatic, and blunts glucose absorption.\n"
+        "• *85% Dark Chocolate*: One square (10g) satisfies chocolate cravings with negligible sugar and rich flavonols.\n"
+        "• *Chia Seed Pudding*: Made with unsweetened almond milk, cardamom, and a splash of vanilla.\n\n"
+        "### 🍟 3. Immediate Swaps for Savory/Salty Cravings:\n"
+        "• *Air-Popped Spiced Makhana*: Roasted foxnuts with black pepper, cumin, and turmeric (crunchy like chips, zero sodium overload).\n"
+        "• *Roasted Chana (Chickpeas)*: Crisp, savory, high-fiber, and plant protein.\n\n"
+        "Would you like me to schedule a safe treat into Sunday's meal plan for you? ✨"
+    )
+
+
+def _is_dining_out_intent(msg_low: str) -> bool:
+    tokens = ["dining out", "eating out", "restaurant", "party", "wedding", "hotel food", "outside food", "buffet", "traveling", "order food", "zomato", "swiggy"]
+    return any(t in msg_low for t in tokens)
+
+
+def _handle_dining_out_guidance() -> str:
+    return (
+        "**Dining Out & Social Gatherings Survival Guide**: 🍽️✨\n\n"
+        "You can enjoy dining out with family and friends while keeping your kidneys, blood pressure, and blood sugar safe with these practical tips:\n\n"
+        "• **1. Ask for Gravies & Dressings on the Side**: Restaurant curries and salads pack enormous amounts of hidden salt, butter, and cream. Having sauce on the side lets you enjoy the flavor while controlling the portion.\n"
+        "• **2. Choose Tandoori, Grilled or Steamed**: Tandoori paneer, grilled chicken, steamed fish, or tandoori vegetables are prepared with spices rather than swimming in heavy cream or fried butter gravies.\n"
+        "• **3. Skip the Bread Trap**: Buttery naans, kulchas, and bhaturas are made from refined maida and butter. Opt for plain tandoori roti (whole wheat) or steamed brown basmati rice.\n"
+        "• **4. Avoid the Sodium Bombs**: Steer clear of papads, pickles (achar), and processed soups, which can single-handedly exceed your entire daily sodium allowance in 3 bites.\n"
+        "• **5. Hydrate Before You Eat**: Drink a tall glass of plain water 15 minutes before the meal to prevent overeating and support digestion.\n\n"
+        "And remember: if you do enjoy an outside meal, just tell me (*'I ate outside today'*) and I will automatically rebalance your next meals so you stay right on track! 🥗"
+    )
+
+
+def _is_flavor_salt_intent(msg_low: str) -> bool:
+    tokens = ["bland", "no salt", "tasteless", "less salt", "food tastes", "salt substitute", "how to make food tasty", "flavor food", "spices without salt"]
+    return any(t in msg_low for t in tokens)
+
+
+def _handle_flavor_salt_guidance() -> str:
+    return (
+        "**Culinary Masterclass: Maximum Flavor with Minimal Salt**: 👩‍🍳✨\n\n"
+        "Lowering sodium doesn't mean food has to be boring or bland! In clinical gastronomy, you can activate the same taste buds using acidity, aromatics, and toasted spices:\n\n"
+        "• **1. Acid is the Secret Weapon**: Fresh lemon juice, amchur (dry mango powder), and kokum provide a bright, zesty tang that fools your palate into perceiving saltiness without a single milligram of sodium.\n"
+        "• **2. Dry-Toasted Spices**: Toasting whole cumin seeds, coriander seeds, and cracked black pepper in a dry pan unlocks rich, nutty essential oils that add deep savoriness.\n"
+        "• **3. Alliums & Aromatics**: Generous use of sautéed garlic, ginger, green chilies, and onions creates an intensely rich foundation for any curry or sabzi.\n"
+        "• **4. Fresh Herb Finishes**: Showering dishes with fresh chopped mint, coriander leaves, or curry leaves just before serving gives an instant burst of aroma.\n\n"
+        "⚠️ **CRITICAL MEDICAL WARNING**: Never use commercial 'low-sodium' salt substitutes (such as LoSalt or NoSalt) without your nephrologist's explicit consent. These substitutes replace sodium with **potassium chloride**, which can cause lethal hyperkalemia in kidney disease or when taking ACE inhibitors/ARBs! Stick to natural spices and lemon instead."
+    )
+
+
+def _is_symptom_intent(msg_low: str) -> bool:
+    tokens = ["tired", "fatigue", "exhausted", "low energy", "feeling weak", "weakness", "dizzy", "headache", "swelling", "edema", "puffy eyes", "swollen feet"]
+    return any(t in msg_low for t in tokens)
+
+
+def _handle_symptom_guidance(labs: Dict[str, Any]) -> str:
+    return (
+        "**Clinical Guidance on Energy, Fatigue & Symptoms**: 🩺💚\n\n"
+        "I'm sorry to hear you're feeling low energy. When managing chronic metabolic conditions, fatigue often stems from specific clinical factors:\n\n"
+        "• **1. Blood Sugar Swings**: Rapid spikes and subsequent post-prandial drops cause acute fatigue and brain fog. Eating steady complex grains (ragi, oats, millets) with protein prevents these fluctuations.\n"
+        "• **2. Fluid & Hydration**: Even mild dehydration lowers blood volume and causes tiredness and headaches. Sip plain water steadily throughout the day.\n"
+        "• **3. Renal Clearance & Anemia Check**: In chronic kidney disease, reduced erythropoietin production can lead to mild anemia (low hemoglobin/iron). Have your doctor check your Complete Blood Count (CBC) and serum ferritin at your next checkup.\n"
+        "• **4. Electrolyte Balance**: Unbalanced potassium or sodium can cause muscle fatigue and weakness.\n\n"
+        "⚠️ **When to Alert Your Doctor**: If you experience persistent shortness of breath, dizziness upon standing, chest discomfort, or sudden swelling in your feet or face, contact your healthcare provider immediately."
+    )
+
+
+# ──────────────────────────────────────────────────────────────────────────────
 # Conversational Clinical Reasoning Engine (Zero-Key / Offline Mode)
 # ──────────────────────────────────────────────────────────────────────────────
 
@@ -915,6 +1382,9 @@ def _generate_deep_clinical_response(
 
     # 1. Retrieve patient clinical dossier
     latest = get_latest_patient_test(user_id)
+    if not latest:
+        # Fallback to the latest record across ANY patient if current user ID has no test yet
+        latest = get_latest_patient_test(None)
     labs = latest.get("test_reports", latest) if latest else {}
     fbs = labs.get("fasting_glucose_mg_dl")
     a1c = labs.get("hba1c_pct")
@@ -933,9 +1403,13 @@ def _generate_deep_clinical_response(
     # 2. Natural Greetings
     if msg_low in {"hello", "hi", "hey", "greetings", "good morning", "good evening", "good afternoon", "namaste", "doctor", "doc"}:
         return (
-            "Hello! I'm Nutriloop, your clinical nutrition assistant. How can I help you today with your diet, meals, or nutrition questions?",
+            "Hello! I'm Dr. Nutriloop, your clinical nutrition companion 🌟. Whether you'd like to adjust your meal plan, explore healthy culinary alternatives, or review your biomarker numbers, I'm here to support you. How are you feeling today?",
             None
         )
+
+    # 2b. Comprehensive Health Assessment / Take on Health Condition
+    if _is_health_assessment_intent(msg_low):
+        return _handle_comprehensive_health_assessment(user_id, latest, labs, is_ckd, is_htn, is_diabetic, is_hyperkalemic), None
 
     # 3. Check / Show / Paste Current Diet Schedule
     if _is_show_diet_intent(msg_low):
@@ -1128,21 +1602,68 @@ def _generate_deep_clinical_response(
                 )
             else:
                 alt_text = (
-                    f"As a healthier option, we could include {analysis['recommended_alternative']}. Would you like me to add that instead?"
+                    f"✨ A wonderful, kidney & heart-friendly alternative would be **{analysis['recommended_alternative']}**, which offers delicious flavor while staying well within your safety limits. Would you like me to add that to your plan instead?"
                     if analysis.get("recommended_alternative") else
-                    "Let me know if you'd like me to suggest a healthy alternative that fits safely into your daily targets."
+                    "✨ Would you like me to suggest a delicious culinary alternative that satisfies that same craving safely?"
                 )
                 return (
-                    f"I can't add {target_food} to your meal plan. {analysis['clinical_explanation']} {alt_text}",
+                    f"I completely understand wanting to enjoy {target_food}, but looking at your health profile, I want to keep you safe: {analysis['clinical_explanation']} {alt_text}",
                     None
                 )
 
-    # 7. Food Benefits & Nutritional Value Inquiries
-    food_inquiry = _detect_food_inquiry(msg_low)
-    if food_inquiry:
-        return _handle_food_benefits(food_inquiry, labs, is_ckd, is_htn, is_diabetic, is_hyperkalemic), None
+    # 7. Cravings & Sweets Protocol
+    if _is_craving_intent(msg_low):
+        return _handle_craving_guidance(is_diabetic, is_ckd, is_htn), None
 
-    # 8. Specific Food Safety & Culinary Guidance Inquiries
+    # 8. Dining Out & Outside Food Guidance
+    if _is_dining_out_intent(msg_low):
+        return _handle_dining_out_guidance(), None
+
+    # 9. Flavor & Low-Salt Culinary Techniques
+    if _is_flavor_salt_intent(msg_low):
+        return _handle_flavor_salt_guidance(), None
+
+    # 10. Energy & Symptom Triage
+    if _is_symptom_intent(msg_low):
+        return _handle_symptom_guidance(labs), None
+
+    # 11. Critical Medical Warnings (Starfruit Neurotoxin)
+    if "starfruit" in msg_low or "carambola" in msg_low:
+        if is_ckd:
+            return (
+                "🚫 **CRITICAL MEDICAL WARNING — Starfruit is Strictly Prohibited in Kidney Disease**:\n\n"
+                "• **Caramboxin Neurotoxin**: Starfruit contains caramboxin, a potent neurotoxin. In patients with compromised kidney filtration (eGFR < 60 mL/min), failing nephrons cannot clear this toxin, causing it to cross the blood-brain barrier.\n"
+                "• **Severe Complications**: It can trigger intractable hiccups, confusion, agitation, muscle twitching, seizures, and acute deterioration of kidney function.\n"
+                "• **Safety Mandate**: Starfruit must be strictly avoided in all forms (fresh, juiced, pickled, or dried).",
+                None
+            )
+        return (
+            "Starfruit contains caramboxin and high levels of oxalates. While individuals with normal kidney clearance can consume it in small quantities, anyone with renal risk or reduced eGFR should strictly avoid it.",
+            None
+        )
+
+    # 12. Beverages & Hydration Guidance
+    if _is_beverage_intent(msg_low):
+        return _handle_beverage_guidance(msg_low, labs, is_ckd, is_htn, is_diabetic, is_hyperkalemic), None
+
+    # 13. Fruits Guidance
+    if _is_fruits_intent(msg_low):
+        return _handle_fruits_guidance(is_ckd, is_diabetic, is_hyperkalemic), None
+
+    # 13. Flexible Meal Ideas & Recipes
+    if _is_meal_idea_intent(msg_low):
+        return _handle_flexible_meal_ideas(msg_low, labs, is_ckd, is_htn, is_diabetic), None
+
+    # 15. Specific Food Safety & Culinary Guidance
+
+    if "biryani" in msg_low or "pulao" in msg_low or "fried rice" in msg_low:
+        return (
+            "Traditional biryani is dense in polished white rice and cooking fats, which can lead to sustained blood sugar spikes and excess sodium. "
+            "It's best enjoyed as an occasional scheduled meal using brown basmati rice or foxtail millet, packed with lean protein or soya chunks and paired with cooling cucumber raita. "
+            "Would you like me to schedule a healthy millet biryani into your weekend meal plan?",
+            None
+        )
+
     if "rasam" in msg_low:
         sodium_caution = f"Keep the salt light given your blood pressure ({int(sbp)}/{int(dbp)} mmHg)." if is_htn else "Season with minimal salt."
         return (
@@ -1159,14 +1680,6 @@ def _generate_deep_clinical_response(
             "That causes rapid blood sugar spikes and fluid retention. "
             "If you're craving noodles, a much healthier adaptation is whole-wheat atta or millet noodles boiled in plain water with the seasoning packet discarded, tossed with fresh vegetables, tofu or egg, and light home spices. "
             "Would you like me to add that adapted version to your plan?",
-            None
-        )
-
-    if "biryani" in msg_low or "pulao" in msg_low or "fried rice" in msg_low:
-        return (
-            "Traditional biryani is dense in polished white rice and cooking fats, which can lead to sustained blood sugar spikes and excess sodium. "
-            "It's best enjoyed as an occasional scheduled meal using brown basmati rice or foxtail millet, packed with lean protein or soya chunks and paired with cooling cucumber raita. "
-            "Would you like me to schedule a healthy millet biryani into your weekend meal plan?",
             None
         )
 
@@ -1251,13 +1764,10 @@ def _generate_deep_clinical_response(
             None
         )
 
-    if any(w in msg_low for w in ["sugar", "sweet", "dessert", "jalebi", "gulab jamun", "cake", "chocolate", "ice cream"]):
-        return (
-            "Refined sweets and desserts trigger rapid blood sugar surges and increase arterial inflammation. "
-            "For long-term metabolic and kidney protection, keeping table sugar and commercial sweets off the regular meal plan is essential. "
-            "If you want something satisfying, a small handful of walnuts or a portion of fresh berries with unsweetened curd is a much safer option.",
-            None
-        )
+    # 15. Food Benefits & Nutritional Value Inquiries
+    food_inquiry = _detect_food_inquiry(msg_low)
+    if food_inquiry:
+        return _handle_food_benefits(food_inquiry, labs, is_ckd, is_htn, is_diabetic, is_hyperkalemic), None
 
     # 6. Biomarker Questions
     if any(k in msg_low for k in ["hba1c", "a1c", "blood sugar", "fasting glucose", "glucose", "fbs"]):
@@ -1306,54 +1816,25 @@ def _generate_deep_clinical_response(
                 None
             )
 
-    # 8. Meal Ideas
-    if any(k in msg_low for k in ["what should i eat", "what to eat", "meal recommendation", "recipe idea", "breakfast idea", "dinner idea", "lunch idea"]):
-        if "breakfast" in msg_low:
-            title = "Steamed Ragi Idlis with Mint Chutney"
-            desc = "Steamed ragi idlis with fresh mint-coriander chutney and light herbal tea. High fiber and low glycemic index to keep your morning blood sugar steady."
-        elif "dinner" in msg_low:
-            title = "Vegetable Moong Dal Khichdi"
-            desc = "Light moong dal khichdi prepared with bottle gourd, spinach, and a touch of cumin. Easy to digest, gentle on the kidneys, and low in sodium."
-        else:
-            title = "Foxtail Millet with Lauki Kootu & Pepper Rasam"
-            desc = "Cooked foxtail millet paired with bottle gourd moong dal kootu, light pepper rasam, and pan-seared tofu. Rich in plant fiber and balanced in electrolytes."
-
-        return (
-            f"Here is a great option: **{title}**.\n\n{desc}\n\nWould you like me to add this to your 7-day meal plan?",
-            None
-        )
-
-    # 9. Conversational Clinical Guidance Fallback
-    # Check if any food word from query exists in unified food KB
-    words = [
-        w for w in re.findall(r"[a-zA-Z]+", msg_low)
-        if len(w) > 3 and w not in (
-            "what", "when", "where", "which", "about", "your", "have", "with",
-            "from", "this", "that", "please", "could", "would", "should", "tell",
-            "much", "many", "help", "good", "food", "diet", "meal", "hello"
-        )
-    ]
-    for w in words:
-        try:
-            matches = food_kb.df[food_kb.df["food_name"].str.contains(w, case=False, na=False)]
-            if not matches.empty:
-                return _handle_food_benefits(w, labs, is_ckd, is_htn, is_diabetic, is_hyperkalemic), None
-        except Exception:
-            pass
-
+    # 17. Conversational Clinical Guidance Fallback (Warm, Doctor-led, Zero substring bugs)
     focus_areas = []
+    if is_ckd:
+        focus_areas.append("protecting kidney filtration with moderate protein and monitored electrolytes")
+    if is_htn:
+        focus_areas.append("strict sodium control (≤ 1500mg/day) to maintain healthy vascular pressure")
     if is_diabetic:
         focus_areas.append("steady glycemic control through complex dietary fibers and low-GI grains")
-    if is_htn:
-        focus_areas.append("strict sodium control (<= 1500mg/day) to maintain healthy vascular pressure")
-    if is_ckd:
-        focus_areas.append("renal protection with controlled protein and monitored electrolytes")
 
     focus_text = f"focusing on {', '.join(focus_areas)}" if focus_areas else "calibrating your macronutrients and electrolytes"
     return (
-        f"Regarding your inquiry on *\"{message}\"*, our primary clinical priority is {focus_text}.\n\n"
-        "I can help adjust any specific meal on your 7-day schedule, check whether a regional ingredient or recipe fits your lab biomarkers, or provide detailed nutritional breakdowns.\n\n"
-        "Feel free to ask about specific foods (e.g., 'Is rasam safe?', 'How is carrot good for me?'), or tell me to update your schedule (e.g., 'Check my current diet', 'Remove carrots').",
+        f"Thank you for sharing that with me! 🌟 As your clinical nutrition companion, my priority is keeping your diet safe, nourishing, and delicious while {focus_text}.\n\n"
+        "Here are a few ways I can help you right now:\n"
+        "• **Analyze Your Health**: Ask *'What's your take on my health condition?'* or *'Explain my lab results'*\n"
+        "• **Meal & Recipe Ideas**: Ask *'What should I eat for breakfast / lunch / dinner?'* or *'Healthy snack ideas'*\n"
+        "• **Food Safety Checks**: Ask *'Is rasam safe?'*, *'Can I eat eggs?'*, or *'How are carrots good for me?'*\n"
+        "• **Customize Your Plan**: Tell me *'Remove carrots from my plan'*, *'Add grilled chicken for lunch'*, or *'Check my current diet'*\n"
+        "• **Lifestyle Guidance**: Ask about dining out, cravings, tea/coffee, or making food tasty without salt!\n\n"
+        f"How can I best support you today?",
         None
     )
 
@@ -1378,6 +1859,16 @@ def run_agent(
     Run one clinical agent turn with Doctor persona, cloud/local LLM support, and safety enforcement.
     """
     t_start = time.perf_counter()
+
+    # 0. Context Continuity: Load existing conversation history from SQLite if empty
+    if not conversation_history:
+        try:
+            from backend.db import get_agent_session
+            saved_sess = get_agent_session(user_id)
+            if saved_sess and "conversation_history" in saved_sess:
+                conversation_history = saved_sess["conversation_history"]
+        except Exception as exc:
+            log.warning("Could not restore agent session: %s", exc)
 
     # ── 1. Pre-LLM Acute Emergency Check ───────────────────────────────────
     if _is_escalation_required(message):

@@ -119,15 +119,42 @@
         <span class="gauge-sublabel">Auto-computed from Height & Weight</span>
         <span id="gauge-bmi-badge" class="gauge-status-badge badge-normal">Normal</span>
 
-        <!-- Quick Height & Weight Inputs -->
+        <!-- Quick Height & Weight Inputs with clean, spacious layout -->
         <div class="ht-wt-quick-box">
-          <div class="ht-wt-field">
-            <label for="input-height">Height (cm)</label>
-            <input type="number" id="input-height" class="ht-wt-num-input" placeholder="172" min="50" max="250" step="0.5" title="Enter height in cm (e.g. 172)">
+          <!-- Height Section -->
+          <div class="ht-wt-row">
+            <div class="ht-wt-row-header">
+              <label for="input-height" id="lbl-height" class="ht-wt-label">Height</label>
+              <div class="ht-unit-switch" role="group" aria-label="Height Unit Switcher">
+                <button type="button" class="ht-toggle-pill active" id="btn-unit-cm" title="Switch to Centimeters">cm</button>
+                <button type="button" class="ht-toggle-pill" id="btn-unit-ft" title="Switch to Feet and Inches">ft + in</button>
+              </div>
+            </div>
+            <div id="wrap-height-cm" class="ht-input-wrap">
+              <input type="number" id="input-height" class="ht-wt-num-input" placeholder="172" min="50" max="250" step="0.5" title="Height in cm">
+              <span class="ht-field-unit">cm</span>
+            </div>
+            <div id="wrap-height-ft" class="ht-ft-in-grid" style="display: none;">
+              <div class="ht-input-wrap">
+                <input type="number" id="input-height-ft" class="ht-wt-num-input" placeholder="5" min="1" max="8" step="1" title="Feet">
+                <span class="ht-field-unit">ft</span>
+              </div>
+              <div class="ht-input-wrap">
+                <input type="number" id="input-height-in" class="ht-wt-num-input" placeholder="7" min="0" max="11.9" step="0.1" title="Inches">
+                <span class="ht-field-unit">in</span>
+              </div>
+            </div>
           </div>
-          <div class="ht-wt-field">
-            <label for="input-weight">Weight (kg)</label>
-            <input type="number" id="input-weight" class="ht-wt-num-input" placeholder="68" min="20" max="300" step="0.5" title="Enter weight in kg (e.g. 68)">
+
+          <!-- Weight Section -->
+          <div class="ht-wt-row">
+            <div class="ht-wt-row-header">
+              <label for="input-weight" class="ht-wt-label">Weight</label>
+            </div>
+            <div class="ht-input-wrap">
+              <input type="number" id="input-weight" class="ht-wt-num-input" placeholder="68" min="20" max="300" step="0.5" title="Weight in kg">
+              <span class="ht-field-unit">kg</span>
+            </div>
           </div>
         </div>
 

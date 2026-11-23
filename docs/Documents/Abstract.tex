@@ -37,12 +37,7 @@
   \vspace{0.12cm}
   \textbf{Abstract:}\par\vspace{0.12cm}
   \justifying
-  Chronic kidney disease (CKD), hypertension (HTN) and type 2 diabetes (T2DM) often occur together, and the diets written for each can contradict one another: DASH raises potassium, which a failing kidney cannot clear. Nutriloop is an offline clinical decision support system that turns a lab report into a seven-day meal plan. HistGradientBoosting models with Platt calibration, trained on 1,224,788 records from five public sources, estimate the risk of each disease.\par\vspace{0.16cm}
-  
-  A deterministic engine converts risk into KDIGO, ADA and DASH limits, resolves conflicts renal-first, screens 31 medication keys and 11 allergen classes, and plans meals in five regional cuisines. An LLM agent can change a plan only through the same checks. Held-out ROC-AUC was 0.921, 0.954 and 0.928, and an audit of 500 plans found no violations. The system runs as a standalone Windows application.\par\vspace{0.20cm}
-
-  \textbf{Keywords:} clinical decision support, chronic kidney disease, hypertension, type 2 diabetes, comorbidity, diet recommendation, probability calibration, large language models.\par
-  \vspace{0.12cm}
+  \textbf{Chronic kidney disease (CKD) often comes with hypertension (HTN) or type 2 diabetes mellitus (T2DM), and their diets can conflict; DASH recommends more potassium, which a failing kidney cannot excrete. Diet apps and large language model (LLM) chatbots usually look at one condition at a time and give no risk estimate. We present Nutriloop, an offline-first clinical decision support system for both problems. An offline OCR pipeline turns lab reports into engineered features such as mean arterial pressure, a HOMA-IR proxy and race-free eGFR. HistGradientBoosting models with Platt (sigmoid) calibration, trained on 1,224,788 records from five public sources, estimate each disease risk. A deterministic engine converts risk into KDIGO, ADA and DASH nutrient limits, settles conflicts in a renal-first order, checks 31 medication keys for drug--nutrient interactions and 11 allergen classes, and builds seven-day plans in five regional cuisines. An LLM agent with six grounded tools can change a plan only through these checks. On held-out test sets, accuracy was 85.73\%, 93.99\% and 90.50\% for CKD, HTN and T2DM, ROC-AUC was 0.921, 0.954 and 0.928, and Brier score 0.107, 0.054 and 0.081. An audit of 500 plans for 50 synthetic patients found no safety violations across ten clinical checks, at 13.68 ms per plan.}\par\vspace{0.25cm}
 } \\
 \hline
 
@@ -60,7 +55,7 @@
 % --- 5. SUPERVISOR & TEAM ---
 \begin{tabular}[t]{@{}l@{}}
   \textbf{Supervisor:} \\[0.8ex]
-  Dr. Saritha K. \\[0.2ex]
+  Dr. Saritha \\[0.2ex]
   \small Associate Professor
 \end{tabular}
 &

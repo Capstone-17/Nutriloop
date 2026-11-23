@@ -393,6 +393,8 @@ class LabDocumentAgent:
 
             # 2. Strip bracketed reference ranges: ( 70 - 100 ), [0.70 - 1.20]
             cleaned = re.sub(r"[\(\[]\s*[\d\.\s\-\<\>\=]+\s*[\)\]]", " ", tail_str)
+            # 2b. Strip test labels that contain digits like HbA1c or A1c
+            cleaned = re.sub(r"(?i)\b(?:hba1c|a1c|ckd-epi|stage\s*\d+[a-z]?)\b", " ", cleaned)
             # 3. Strip hyphenated reference range pairs: 70.00 - 100.00, 65-99
             cleaned = re.sub(r"\b\d+(?:\.\d+)?\s*[\-\–]\s*\d+(?:\.\d+)?\b", " ", cleaned)
             # 4. Strip inequalities like < 5.70, > 60.0, <200
@@ -480,7 +482,7 @@ class LabDocumentAgent:
                     ]
                 ):
                     m_label = re.search(
-                        r"(?:hba1c(?:\s*\([^\)]*\))?|glycated\s+h[ae]moglobin|glycosylated\s+h[ae]moglobin|h[ae]moglobin\s+a1c|haemoglobin\s+a1c|glycated\s+hb|glycosylated\s+hb|ha1c|\ba1c\b)",
+                        r"(?:glycated\s+h[ae]moglobin\s*(?:\([^\)]*\))?|glycosylated\s+h[ae]moglobin\s*(?:\([^\)]*\))?|hba1c(?:\s*\([^\)]*\))?|glycated\s+h[ae]moglobin|glycosylated\s+h[ae]moglobin|h[ae]moglobin\s+a1c|haemoglobin\s+a1c|glycated\s+hb|glycosylated\s+hb|ha1c|\ba1c\b)",
                         l_lower,
                     )
                     if m_label:
@@ -638,9 +640,10 @@ class LabDocumentAgent:
                     term in l_lower
                     for term in ["urine protein", "urine albumin", "albumin in urine", "protein, urine", "albumin, urine", "micral test"]
                 ):
+                    seg = get_candidate_segment(idx, 0)
                     m_alb = re.search(
-                        r"(?:nil|negative|neg|trace|1\+|2\+|3\+|4\+|\+|\+\+|\+\+\+|\+\+\+\+|[0-4])\b",
-                        line,
+                        r"(?:nil|negative|neg|trace|1\+|2\+|3\+|4\+|\+{1,4}|[0-4])\b",
+                        seg,
                         re.IGNORECASE,
                     )
                     if m_alb:

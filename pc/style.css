@@ -2713,27 +2713,79 @@ select option:checked {
 
 .ht-wt-quick-box {
   display: flex;
-  gap: 8px;
-  margin: 6px 0 10px 0;
-  background: rgba(0, 0, 0, 0.25);
-  padding: 6px 8px;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0 14px 0;
+  background: rgba(14, 7, 12, 0.78);
+  padding: 12px 14px;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(212, 175, 55, 0.28);
+  width: 100%;
+  box-sizing: border-box;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.4);
 }
 
-.ht-wt-field {
-  flex: 1;
+.ht-wt-row {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
+  width: 100%;
 }
 
-.ht-wt-field label {
-  font-size: 9.5px;
+.ht-wt-row-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ht-wt-label {
+  font-size: 10px;
   color: var(--text-muted);
-  font-weight: 600;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.3px;
+  letter-spacing: 0.5px;
+  text-align: left;
+}
+
+.ht-unit-switch {
+  display: inline-flex;
+  gap: 2px;
+  background: rgba(0, 0, 0, 0.55);
+  padding: 2px 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.ht-toggle-pill {
+  padding: 2.5px 8px;
+  font-size: 10px;
+  font-weight: 700;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.18s ease;
+  line-height: 1.2;
+}
+
+.ht-toggle-pill:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.ht-toggle-pill.active {
+  background: rgba(212, 175, 55, 0.35);
+  border-color: #fbbf24;
+  color: #fbbf24;
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.3);
+}
+
+.ht-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
 }
 
 .ht-wt-num-input {
@@ -2741,19 +2793,52 @@ select option:checked {
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(212, 175, 55, 0.3);
   color: #ffffff;
-  padding: 4px 6px;
-  border-radius: 4px;
-  font-size: 12px;
+  padding: 6px 26px 6px 10px;
+  border-radius: 6px;
+  font-size: 13.5px;
   font-weight: 700;
   font-family: var(--font-mono);
   outline: none;
-  transition: border-color 0.2s;
+  height: 34px;
+  box-sizing: border-box;
+  transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.ht-wt-num-input::-webkit-outer-spin-button,
+.ht-wt-num-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .ht-wt-num-input:focus {
   border-color: #fbbf24;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 0 8px rgba(251, 191, 36, 0.28);
 }
+
+.ht-field-unit {
+  position: absolute;
+  right: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  pointer-events: none;
+  font-family: var(--font-mono);
+}
+
+.ht-ft-in-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  width: 100%;
+}
+
+#card-gauge-bmi {
+  min-width: 250px;
+}
+
 
 /* ──────────────────────────────────────────────────────────────────────────
    Chat UX & Clipboard Selection
