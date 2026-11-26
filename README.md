@@ -10,7 +10,7 @@
 [![Desktop](https://img.shields.io/badge/Platform-Windows%20Standalone%20(.exe)-0078D6?logo=windows&logoColor=white)](https://microsoft.com)
 [![Engine](https://img.shields.io/badge/UI-Edge%20WebView2%20%2B%20PyWebView-blue)](https://pywebview.flowrl.com)
 [![Clinical Guidelines](https://img.shields.io/badge/Standards-KDIGO%20%7C%20ADA%202024%20%7C%20DASH-critical)](https://kdigo.org)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+![License](https://img.shields.io/badge/License-MIT-green.svg)
 
 <p align="center">
   <strong>NutriLoop</strong> is a local-first clinical decision support and personalized nutrition therapy platform. It combines calibrated machine-learning risk intelligence with culturally authentic medical nutrition therapy (MNT) to help patients and healthcare providers prevent and manage chronic diseases.
@@ -35,9 +35,10 @@ Managing chronic health conditions—such as **Chronic Kidney Disease (CKD)**, *
 
 ## 🚀 Key Features
 
-### 1. Real-Time Telemetry & Risk Assessment
-- **Slider-Controlled Health Monitors**: Effortlessly adjust clinical biomarkers—Blood Pressure (Systolic/Diastolic), Fasting Blood Glucose, HbA1c, Serum Creatinine, eGFR, Potassium, Sodium, and BMI—using responsive interactive gauges.
-- **Multi-Disease Risk Engine**: Concurrently evaluates risk across Chronic Kidney Disease, Hypertension, and Type 2 Diabetes using calibrated machine learning models.
+### 1. Real-Time Telemetry, OCR & Risk Assessment
+- **Offline Lab Report OCR**: Upload digital or scanned PDF, `.docx`, or `.txt` lab reports to automatically extract biomarkers (using embedded RapidOCR ONNX for scanned pages) with automatic unit normalization and timestamped archival in `Nutriloop_Data/uploaded_reports/`.
+- **Slider-Controlled Health Monitors**: Effortlessly adjust clinical biomarkers—Blood Pressure (Systolic/Diastolic), Fasting Blood Glucose, HbA1c, Serum Creatinine, eGFR, Potassium, Sodium, and BMI (with `cm` and `ft+in` height entry)—using responsive interactive gauges.
+- **Multi-Disease Risk Engine**: Concurrently evaluates risk across Chronic Kidney Disease, Hypertension, and Type 2 Diabetes using Platt-calibrated machine learning models.
 - **Personalized Clinical Explanations**: Clear, actionable breakdowns detailing positive health signals, primary risk drivers, and targeted dietary guidance.
 
 ### 2. 7-Day Regional Nutrition Engine
@@ -102,7 +103,7 @@ uvicorn backend.app:app --host 0.0.0.0 --port 8000
 cd android
 npm run start
 ```
-*Press `a` to run on Android Emulator or scan the QR code with Expo Go on a physical phone. See [Nutriloop.md](Nutriloop.md) for full technical architecture and deployment steps.*
+*Press `a` to run on Android Emulator or scan the QR code with Expo Go on a physical phone.*
 
 ---
 
@@ -110,35 +111,49 @@ npm run start
 
 ```
 Nutriloop/
-├── assets/                        # Single common assets space for PC and Android (logos, icons, splashes)
+├── assets/                        # Shared assets for PC and Android (logos, icons, splashes)
 │   ├── Nutriloop_1.ico            # Standalone window and desktop executable icon
 │   ├── Nutriloop_1.png            # High-resolution brand logo
 │   ├── Nutriloop_2.png            # Secondary brand artwork / Dr. Nutriloop avatar
+│   ├── Nutriloop_adaptive.png     # Android adaptive launcher icon
+│   ├── Nutriloop_icon.png         # App icon
 │   └── splash.png                 # Instant bootloader splash background
-├── backend/                       # Single common clinical intelligence backend & API
+├── backend/                       # Unified clinical intelligence backend & API
+│   ├── chatbot/                   # Grounded Dr. Nutriloop AI agent, tools & prompts
+│   ├── lab_agent.py               # Offline OCR & multi-format lab report extractor
 │   ├── weekly_diet_engine.py      # 7-Day regional nutrition generator
+│   ├── regional_dish_catalog.py   # 5-region culinary catalog
 │   ├── safety_engine.py           # Medical constraints & pharmacopeia guardrails
+│   ├── medical_knowledge.py       # Offline clinical food & guideline knowledge base
 │   ├── rules.py                   # Clinical explanation & staging rules
-│   ├── model_registry.py          # Machine learning model loader
+│   ├── model_registry.py          # Calibrated ML model loader
+│   ├── ollama_manager.py          # Local Ollama model lifecycle & download manager
+│   ├── adaptation_engine.py       # Dynamic plan adaptation & craving handling
+│   ├── feedback_learning.py       # Patient feedback persistence & learning
 │   ├── reporting.py               # Local report export (HTML / JSON)
 │   ├── schemas.py                 # Pydantic validation models
 │   ├── app.py                     # Unified FastAPI server (/assess-patient, /generate-diet-plan, etc.)
 │   └── db.py                      # Local SQLite database manager
-├── pc/                            # PC application frontend components only
-│   ├── index.html                 # Clean semantic single-page layout
+├── pc/                            # PC application frontend components
+│   ├── index.html                 # Main single-page desktop shell
+│   ├── pages/                     # Modular view templates (assessment, diet, chat, settings)
 │   ├── style.css                  # Royal glassmorphism styling & animations
 │   └── app.js                     # Bidirectional JavaScript-Python desktop bridge
-├── android/                       # Android mobile frontend components only
+├── android/                       # Android mobile frontend components
 │   ├── App.tsx                    # Primary React Native / Expo application shell
 │   ├── src/screens/               # Mobile UI screens (Assessment, Diet, Chat, History)
 │   ├── src/components/            # Mobile reusable UI components
 │   ├── src/types/                 # TypeScript clinical vitals, plans, and assessment interfaces
 │   └── src/services/api.ts        # Client API service connecting to backend
 ├── artifacts/                     # Trained ML models (.joblib)
-├── datasets/                      # Unified clinical food knowledge base
-├── scripts/                       # Automated test and verification suites
+├── datasets/                      # Unified clinical food knowledge base & cohorts
+├── dist/                          # Compiled standalone Windows executable (Nutriloop.exe)
+├── docs/                          # Project reports, research paper, diagrams & abstracts
+├── scripts/                       # Automated test, calibration, training & audit suites
 ├── app_desktop.py                 # Standalone PC desktop application entrypoint
+├── desktop_api.py                 # In-process PyWebView Python-JS API bridge
 ├── Nutriloop.spec                 # PyInstaller standalone build configuration
+├── requirements.txt               # Python dependencies
 └── README.md                      # Project documentation
 ```
 
@@ -149,6 +164,9 @@ Nutriloop/
 All core clinical and system modules include automated verification suites:
 
 ```powershell
+# Run core end-to-end smoke test
+python scripts/smoke_test.py
+
 # Run diet recommendation accuracy and clinical limits test
 python scripts/test_diet_accuracy.py
 
@@ -157,6 +175,9 @@ python scripts/test_diet_preferences.py
 
 # Test local model download controls (pause, resume, cancel, persistence)
 python scripts/test_model_download_control.py
+
+# Run comprehensive 50-patient, 500-plan clinical safety cohort audit
+python scripts/comprehensive_diet_cohort_audit.py
 ```
 
 ---
